@@ -17,3 +17,18 @@ class RunState(StrEnum):
 class Verdict(StrEnum):
     APPROVE = "approve"
     REJECT = "reject"
+
+
+class TrialState(StrEnum):
+    OPEN = "open"
+    DECIDED = "decided"
+
+
+class PressGroup(StrEnum):
+    CONTROL = "control"
+    TREATMENT = "treatment"
+
+
+class PressVersion(StrEnum):
+    OLD = "old"
+    NEW = "new"

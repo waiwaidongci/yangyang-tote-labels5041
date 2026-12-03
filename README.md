@@ -13,12 +13,12 @@ curl --fail http://127.0.0.1:18242/api/workflow
 
 直接访问 API 使用端口 19242，通过网关使用 18242，PostgreSQL 映射至 17742。所有对外端口绑定到回环地址。`/openapi.json` 提供请求与响应结构。Redis、PostgreSQL、API、后台作业和 Nginx 网关各自带健康检查。
 
-首次启动会按 `SEED_DEMO=true` 准备 `tour-tote-Z17.csv` 的合成观测及三种角色。可在容器里执行 `docker compose exec -T backend python -m scripts.seed_demo` 重跑装载。密码 `Local-tote-2026!` 仅供本地演示。非演示部署应设置独立的 `JWT_SECRET` 和 `POSTGRES_PASSWORD`，禁用 `SEED_DEMO`，并按部署环境配置 TLS。手工清理使用 `docker compose down`。只有明确要清除本地数据时才加 `-v`。
+首次启动会按 `SEED_DEMO=true` 准备 `tour-tote-Z17.csv` 的合成观测、三种角色及演示车次 `press-run-Z17`。可在容器里执行 `docker compose exec -T backend python -m scripts.seed_demo` 重跑装载。密码 `Local-tote-2026!` 仅供本地演示。非演示部署应设置独立的 `JWT_SECRET` 和 `POSTGRES_PASSWORD`，禁用 `SEED_DEMO`，并按部署环境配置 TLS。手工清理使用 `docker compose down`。只有明确要清除本地数据时才加 `-v`。
 
 | 用户 | 角色权限 |
 |---|---|
-| analyst | 导入观测、提交计算、浏览并下载已发布产物 |
-| reviewer | 审核门槛、记录最终结论、读取审计、下载已发布产物 |
+| analyst | 导入观测、提交计算、建车分班并登记印务事件、浏览并下载已发布产物 |
+| reviewer | 审核门槛、记录最终结论、裁定新版接班、读取审计、下载已发布产物 |
 | reader | 查看观测、运行摘要和已发布产物 |
 
 ## 按班次交接
@@ -41,6 +41,20 @@ curl --fail http://127.0.0.1:18242/api/auth/login \
 
 后续请求需提供 `Authorization: Bearer <access_token>`。读接口使用 `limit`、`offset` 分页。数据名称在同一工程内唯一，重复上传相同内容返回同一批次 ID。
 
+## 印房新版模型分班试验
+
+每车开工前把箱随机分给新旧两版，验证新版模型能否少重印。`control` 组用旧版、`treatment` 组用新版，分组随建车落库。接班规则见 `/api/workflow` 的 `press_trials.takeover_rule`。
+
+1. 分析员向 `POST /api/press-trials` 提交 `name` 与 `boxes`，建车即完成随机分班。车次名唯一，同名同箱单返回同一车次。
+2. 印房通过 `POST /api/press-trials/{id}/confirmations` 以 `box_id`、`version` 确认接单。每箱只认首次确认，补单重试与竞速的后来者得到 `effective=false`，不重复开印。
+3. 新版停摆时 `POST /api/press-trials/{id}/fallback`，旧版接手尚未确认的新版箱；印房已接的单照做，仍按原确认版本完工。
+4. `POST /api/press-trials/{id}/first-scans` 登记首扫结果，`POST /api/press-trials/{id}/receipts` 登记完工回执（是否重印）。晚到的记录与换判的箱都算回原组。
+5. `GET /api/press-trials/{id}/evaluation` 实时查看两组重印率、首扫失败率与接班门槛。
+6. 两组回执齐后，审核员向 `PUT /api/press-trials/{id}/decision` 写入 `promote` 与说明。仅当新组重印率更低且首扫失败率不升才允许 `promote=true`。
+7. 回读用 `GET /api/press-trials/{id}/boxes` 查每箱分组、接单版本与换判标记，`GET /api/press-trials/{id}/decision` 查接班依据。
+
+演示车次 `press-run-Z17` 已触发旧版接手且回执齐全，可直接体验裁定。
+
 ## 观测与算法
 
 每行均需提供批次内唯一的 `id`。范围、参数默认值和错误由 `/api/workflow` 与 API 共同约束。
@@ -57,7 +71,7 @@ curl --fail http://127.0.0.1:18242/api/auth/login \
 
 ## 源码
 
-- `backend/src/domain/` 定义观测、算法、复核门槛和样本。
+- `backend/src/domain/` 定义观测、算法、复核门槛、分班试验和样本。
 - `backend/src/routes/`、`schemas/`、`services/`、`models/` 分别处理 HTTP、数据结构、业务和查询。
 - `backend/src/worker.py` 执行后台任务。PostgreSQL 保存队列和领取租约，Redis 加速唤醒并执行请求配额。
 - `backend/migrations/` 保存数据库约束。角色、作业状态及审核枚举同时见 `backend/src/enums.py`。
